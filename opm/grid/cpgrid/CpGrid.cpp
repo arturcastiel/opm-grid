@@ -380,6 +380,16 @@ CpGrid::scatterGrid(EdgeWeightMethod method,
         }
         else
         {
+            if (refinedLeaf && (partitionMethod != Dune::PartitionMethod::zoltanGoG
+                                || serialPartitioning || allowDistributedWells)) {
+                const char* message = "Load balancing a refined Conforming leaf requires parallel Zoltan "
+                                      "GraphOfGrid with distributed wells disabled, or a supplied level-zero partition.";
+                if (cc.rank() == 0) {
+                    OPM_THROW(std::logic_error, message);
+                }
+                OPM_THROW_NOLOG(std::logic_error, message);
+            }
+
             if (partitionMethod == Dune::PartitionMethod::zoltan)
             {
 #ifdef HAVE_ZOLTAN

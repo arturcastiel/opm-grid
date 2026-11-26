@@ -154,6 +154,32 @@ BOOST_AUTO_TEST_CASE(externalPartitionUsesCompressedLevelZeroIndices)
     BOOST_CHECK_EQUAL(comm.sum(owned), 7 + 4 * 8);
 }
 
+BOOST_AUTO_TEST_CASE(refinedLeafRejectsUnsupportedPartitioningOptions)
+{
+    Dune::CpGrid grid;
+    if (grid.comm().size() < 2) {
+        return;
+    }
+    makeRefinedGrid(grid);
+    GeometryCheckHandle handle;
+    const auto checkRefusal = [&](int partitionMethod, bool serialPartitioning, bool allowDistributedWells) {
+        BOOST_CHECK_EXCEPTION(
+            grid.loadBalance(handle, Dune::EdgeWeightMethod::uniformEdgeWgt, nullptr, {}, serialPartitioning,
+                             nullptr, false, false, 1, partitionMethod, 1.1, allowDistributedWells),
+            std::logic_error,
+            [](const std::logic_error& error) {
+                return std::string(error.what()).find("requires parallel Zoltan GraphOfGrid") != std::string::npos;
+            });
+    };
+
+    checkRefusal(Dune::PartitionMethod::zoltanGoG, true, false);
+    checkRefusal(Dune::PartitionMethod::zoltanGoG, false, true);
+    checkRefusal(Dune::PartitionMethod::zoltan, false, false);
+    checkRefusal(Dune::PartitionMethod::metis, true, false);
+    checkRefusal(Dune::PartitionMethod::simple, false, false);
+    BOOST_CHECK(!grid.isDistributed());
+}
+
 // Refined before load balancing, the leaf is distributed whole and balanced by refined cells.
 BOOST_AUTO_TEST_CASE(refinedLeafIsDistributedAndBalanced)
 {
