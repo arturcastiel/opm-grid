@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <vector>
 
 struct MPIFixture
 {
@@ -82,7 +83,102 @@ public:
     int received = 0;
 };
 
+void makeRefinedGrid(Dune::CpGrid& grid)
+{
+    const auto deck = Opm::Parser{}.parseString(R"(RUNSPEC
+DIMENS
+ 12 1 1 /
+GRID
+CARFIN
+'LGR1' 3 6 1 1 1 1 8 2 2 /
+ENDFIN
+DX
+ 12*1 /
+DY
+ 12*1 /
+DZ
+ 12*1 /
+TOPS
+ 12*0 /
+ACTNUM
+ 1 0 10*1 /
+PORO
+ 12*0.2 /
+)");
+    Opm::EclipseState state(deck);
+    auto eclGrid = state.getInputGrid();
+    grid.setLgrBackend(Opm::Refinement::Backend::Conforming);
+    grid.processEclipseFormat(&eclGrid, &state, false, false, false);
+    grid.addLgrsUpdateLeafView({{2, 2, 2}}, {{2, 0, 0}}, {{6, 1, 1}}, {"LGR1"});
+}
+
 } // anonymous namespace
+
+BOOST_AUTO_TEST_CASE(externalPartitionUsesCompressedLevelZeroIndices)
+{
+    Dune::CpGrid grid;
+    const auto comm = grid.comm();
+    if (comm.size() < 2 || comm.size() > 11) {
+        return;
+    }
+    makeRefinedGrid(grid);
+
+    const bool root = comm.rank() == 0;
+    const std::vector<int> leafParts(root ? grid.numCells() : 0, 0);
+    BOOST_CHECK_THROW(grid.loadBalance(leafParts), std::logic_error);
+
+    std::vector<int> parts(root ? grid.numCells(0) : 0);
+    for (std::size_t cell = 0; cell < parts.size(); ++cell) {
+        parts[cell] = cell % comm.size();
+    }
+    auto invalidParts = parts;
+    if (root) {
+        invalidParts.front() = comm.size();
+    }
+    BOOST_CHECK_THROW(grid.loadBalance(invalidParts), std::logic_error);
+
+    GeometryCheckHandle handle;
+    BOOST_REQUIRE(grid.loadBalance(handle, parts));
+    BOOST_CHECK_EQUAL(grid.maxLevel(), 0);
+    BOOST_CHECK_EQUAL(handle.mismatches, 0);
+    BOOST_CHECK_EQUAL(handle.received, grid.numCells());
+
+    int owned = 0;
+    for (const auto& element : Dune::elements(grid.leafGridView(), Dune::Partitions::interior)) {
+        ++owned;
+        const int cartesian = grid.globalCell()[element.index()];
+        BOOST_CHECK_NE(cartesian, 1);
+        const int compressed = cartesian > 1 ? cartesian - 1 : cartesian;
+        BOOST_CHECK_EQUAL(compressed % comm.size(), comm.rank());
+    }
+    BOOST_CHECK_EQUAL(comm.sum(owned), 7 + 4 * 8);
+}
+
+BOOST_AUTO_TEST_CASE(refinedLeafRejectsUnsupportedPartitioningOptions)
+{
+    Dune::CpGrid grid;
+    if (grid.comm().size() < 2) {
+        return;
+    }
+    makeRefinedGrid(grid);
+    GeometryCheckHandle handle;
+    const auto checkRefusal = [&](int partitionMethod, bool serialPartitioning, bool allowDistributedWells) {
+        BOOST_CHECK_EXCEPTION(
+            grid.loadBalance(handle, Dune::EdgeWeightMethod::uniformEdgeWgt, nullptr, {}, serialPartitioning,
+                             nullptr, false, false, 1, partitionMethod, 1.1, allowDistributedWells),
+            std::logic_error,
+            [](const std::logic_error& error) {
+                return std::string(error.what()).find("requires parallel Zoltan GraphOfGrid") != std::string::npos;
+            });
+    };
+
+    checkRefusal(Dune::PartitionMethod::zoltanGoG, true, false);
+    checkRefusal(Dune::PartitionMethod::zoltanGoG, false, true);
+    checkRefusal(Dune::PartitionMethod::zoltan, false, false);
+    checkRefusal(Dune::PartitionMethod::metis, true, false);
+    checkRefusal(Dune::PartitionMethod::simple, false, false);
+    BOOST_CHECK(!grid.isDistributed());
+}
 
 // Refined before load balancing, the leaf is distributed whole and balanced by refined cells.
 BOOST_AUTO_TEST_CASE(refinedLeafIsDistributedAndBalanced)
