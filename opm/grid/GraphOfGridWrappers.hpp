@@ -133,6 +133,14 @@ void addPartitionCellGroups(GraphOfGrid<Dune::CpGrid>& gog);
 /// deck when partitioning cell groups before refinement.
 void addRefinedCellWeights(GraphOfGrid<Dune::CpGrid>& gog);
 
+/// \brief Multiply the weight of each vertex by the weight of its cell
+///
+/// Call before any vertices are contracted (wells, cell groups): a contracted
+/// vertex then carries the sum of its cells' weights.
+/// \param cellWeights One positive weight per vertex, indexed by the vertex's global ID
+///                    (the cell index of the undistributed grid). Empty: no change.
+void addCellWeights(GraphOfGrid<Dune::CpGrid>& gog, const std::vector<float>& cellWeights);
+
 /// \brief Correct gIDtoRank's data about well cells
 ///
 /// gIDtoRank's entries come from Zoltan partitioner's export list
@@ -283,7 +291,8 @@ zoltanPartitioningWithGraphOfGrid(const Dune::CpGrid& grid,
                                   const double zoltanImbalanceTol,
                                   bool allowDistributedWells,
                                   const std::map<std::string,std::string>& params,
-                                  int level);
+                                  int level,
+                                  const std::vector<float>& cellWeights = {});
 
 /// \brief Make complete export lists from a vector holding destination rank for each global ID
 ///
@@ -315,7 +324,8 @@ zoltanSerialPartitioningWithGraphOfGrid(const Dune::CpGrid& grid,
                                         const double zoltanImbalanceTol,
                                         bool allowDistributedWells,
                                         const std::map<std::string,std::string>& params,
-                                        int level);
+                                        int level,
+                                        const std::vector<float>& cellWeights = {});
 #endif // HAVE_MPI
 
 } // end namespace Opm

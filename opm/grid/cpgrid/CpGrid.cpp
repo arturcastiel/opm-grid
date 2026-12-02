@@ -222,7 +222,8 @@ CpGrid::scatterGrid(EdgeWeightMethod method,
                     [[maybe_unused]] bool allowDistributedWells,
                     [[maybe_unused]] const std::vector<int>& input_cell_part,
                     int level,
-                    [[maybe_unused]] bool useTransToFilterOverlap)
+                    [[maybe_unused]] bool useTransToFilterOverlap,
+                    [[maybe_unused]] const std::vector<float>& cellWeights)
 {
     // Silence any unused argument warnings that could occur with various configurations.
     static_cast<void>(wells);
@@ -345,6 +346,18 @@ CpGrid::scatterGrid(EdgeWeightMethod method,
         auto inputNumParts = input_cell_part.size();
         inputNumParts = this->comm().max(inputNumParts);
 
+        // Cell weights (given on rank 0) are balanced by the graph partitioners of ZOLTANGOG and METIS.
+        const int weighted = cc.max(static_cast<int>(!cellWeights.empty()));
+        if (weighted && ((inputNumParts > 0) || (partitionMethod != Dune::PartitionMethod::zoltanGoG &&
+                                                  partitionMethod != Dune::PartitionMethod::metis))) {
+            const std::string msg = "Loadbalance: cell weights are supported by the partition methods"
+                " ZOLTANGOG (zoltanwell) and METIS, not with a given partition or another method.";
+            if (cc.rank() == 0) {
+                OPM_THROW(std::invalid_argument, msg);
+            }
+            OPM_THROW_NOLOG(std::invalid_argument, msg);
+        }
+
         if ( inputNumParts > 0 )
         {
             std::vector<int> errors;
@@ -442,7 +455,7 @@ CpGrid::scatterGrid(EdgeWeightMethod method,
 #ifdef HAVE_METIS
                 if (!serialPartitioning)
                     OPM_MESSAGE("Warning: Serial partitioning is set to false and METIS was selected to partition the grid, but METIS is a serial partitioner. Continuing with serial partitioning...");
-                std::tie(computedCellPart, wells_on_proc, exportList, importList, wellConnections) = cpgrid::metisSerialGraphPartitionGridOnRoot(*this, wells, possibleFutureConnections, transmissibilities, cc, method, 0, imbalanceTol, allowDistributedWells, partitioningParams);
+                std::tie(computedCellPart, wells_on_proc, exportList, importList, wellConnections) = cpgrid::metisSerialGraphPartitionGridOnRoot(*this, wells, possibleFutureConnections, transmissibilities, cc, method, 0, imbalanceTol, allowDistributedWells, partitioningParams, cellWeights);
 #else
                 OPM_THROW(std::runtime_error, "Parallel runs depend on METIS if useMetis is true. Please install!");
 #endif // HAVE_METIS
@@ -453,8 +466,8 @@ CpGrid::scatterGrid(EdgeWeightMethod method,
 #ifdef HAVE_ZOLTAN
                 std::tie(computedCellPart, wells_on_proc, exportList, importList, wellConnections)
                     = serialPartitioning
-                    ? Opm::zoltanSerialPartitioningWithGraphOfGrid(*this, wells, possibleFutureConnections, partitionTransmissibilities, cc, method, 0, imbalanceTol, allowDistributedWells, partitioningParams, level)
-                    : Opm::zoltanPartitioningWithGraphOfGrid(*this, wells, possibleFutureConnections, partitionTransmissibilities, cc, method, 0, imbalanceTol, allowDistributedWells, partitioningParams, level);
+                    ? Opm::zoltanSerialPartitioningWithGraphOfGrid(*this, wells, possibleFutureConnections, partitionTransmissibilities, cc, method, 0, imbalanceTol, allowDistributedWells, partitioningParams, level, cellWeights)
+                    : Opm::zoltanPartitioningWithGraphOfGrid(*this, wells, possibleFutureConnections, partitionTransmissibilities, cc, method, 0, imbalanceTol, allowDistributedWells, partitioningParams, level, cellWeights);
 #else
                 OPM_THROW(std::runtime_error, "Parallel runs depend on ZOLTAN if useZoltan is true. Please install!");
 #endif // HAVE_ZOLTAN

@@ -1069,6 +1069,9 @@ namespace Dune
         /// \param allowDistributedWells Allow the perforation of a well to be distributed to the
         ///        interior region of multiple processes.
         /// \param useTransToFilterOverlap True to use transmissibilities to filter overlap
+        /// \param cellWeights The cost of each cell (rank 0: one positive weight per cell of the
+        ///        partitioned grid; other ranks: empty), balanced by the partitioner instead of the
+        ///        number of cells. Supported by ZOLTANGOG and METIS; empty: every cell counts one.
         /// \tparam DataHandle The type implementing DUNE's DataHandle interface.
         /// \warning May only be called once.
         /// \return A pair consisting of a boolean indicating whether loadbalancing actually happened and
@@ -1084,14 +1087,15 @@ namespace Dune
                     bool addCornerCells=false, int overlapLayers=1, int partitionMethod = Dune::PartitionMethod::zoltanGoG,
                     double imbalanceTol = 1.1,
                     bool allowDistributedWells = false,
-                    bool useTransToFilterOverlap = true)
+                    bool useTransToFilterOverlap = true,
+                    const std::vector<float>& cellWeights = {})
         {
             // A Conforming grid refined before load balancing distributes its leaf.
             const bool refinedLeaf = (lgr_backend_ == Opm::Refinement::Backend::Conforming) && (maxLevel() > 0);
             auto ret = scatterGrid(method, ownersFirst, wells, possibleFutureConnections, serialPartitioning, transmissibilities,
                                    addCornerCells, overlapLayers, partitionMethod, imbalanceTol, allowDistributedWells,
                                    /* input_cell_parts = */ std::vector<int>{}, /* level = */ refinedLeaf ? -1 : 0,
-                                   useTransToFilterOverlap);
+                                   useTransToFilterOverlap, cellWeights);
             using std::get;
             if (get<0>(ret))
             {
@@ -1609,6 +1613,8 @@ namespace Dune
         ///              refined before load balancing distributes its leaf: every partition method
         ///              then partitions level zero, and each leaf cell goes to the rank of its
         ///              level-zero ancestor.
+        /// \param useTransToFilterOverlap True to use transmissibilities to filter overlap
+        /// \param cellWeights The cost of each cell to balance (rank 0), see loadBalance().
         /// \return A pair consisting of a boolean indicating whether loadbalancing actually happened and
         ///         a vector containing a pair of name and a boolean, indicating whether this well has
         ///         perforated cells local to the process, for all wells (sorted by name)
@@ -1626,7 +1632,8 @@ namespace Dune
                     bool allowDistributedWells = true,
                     const std::vector<int>& input_cell_part = {},
                     int level = -1,
-                    bool useTransToFilterOverlap = true);
+                    bool useTransToFilterOverlap = true,
+                    const std::vector<float>& cellWeights = {});
 
         /** @brief The data stored in the grid.
          *

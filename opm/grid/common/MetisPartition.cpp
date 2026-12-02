@@ -30,6 +30,8 @@
 #include <opm/grid/cpgrid/CpGridData.hpp>
 #include <opm/grid/cpgrid/Entity.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <map>
 #include <memory>
 #include <set>
@@ -156,7 +158,8 @@ metisSerialGraphPartitionGridOnRoot(const CpGrid& cpgrid,
                                     int root,
                                     real_t imbalanceTol,
                                     bool allowDistributedWells,
-                                    [[maybe_unused]] const std::map<std::string,std::string>& params)
+                                    [[maybe_unused]] const std::map<std::string,std::string>& params,
+                                    const std::vector<float>& cellWeights)
 {
 #if defined(IDXTYPEWIDTH) // IDXTYPEWIDTH might be an expression, e.g. sizeof(::idx_t) * 8
     if ( IDXTYPEWIDTH != 64 && edgeWeightsMethod == Dune::EdgeWeightMethod::defaultTransEdgeWgt )
@@ -214,6 +217,25 @@ metisSerialGraphPartitionGridOnRoot(const CpGrid& cpgrid,
 
         //The number of balancing constraints, should be at least 1.
         idx_t ncon = 1;
+
+        // The weights of the vertices: the given cell weights as integers with mean 100,
+        // or all equal (nullptr) if none are given.
+        std::vector<idx_t> vwgt;
+        if (!cellWeights.empty()) {
+            if (cellWeights.size() != static_cast<std::size_t>(n)) {
+                OPM_THROW(std::invalid_argument, "METIS: " + std::to_string(cellWeights.size()) +
+                          " cell weights for " + std::to_string(n) + " cells.");
+            }
+            double sum = 0.0;
+            for (idx_t i = 0; i < n; ++i) {
+                sum += cellWeights[lids[i]];
+            }
+            const double scale = 100.0 * n / sum;
+            vwgt.resize(n);
+            for (idx_t i = 0; i < n; ++i) {
+                vwgt[i] = std::max(idx_t{1}, static_cast<idx_t>(std::lround(cellWeights[lids[i]] * scale)));
+            }
+        }
 
         // The adjacency structure of a graph with n vertices and m edges is represented using two arrays xadj and adjncy.
         // An array of size n+1 that specifies the adjacency structure of the graph. The adjacency list of vertex i is stored in adjncy[xadj[i]] to adjncy[xadj[i+1]-1].
@@ -307,7 +329,7 @@ metisSerialGraphPartitionGridOnRoot(const CpGrid& cpgrid,
                                           &ncon,
                                           xadj,
                                           adjncy,
-                                          nullptr, // vwgt
+                                          vwgt.empty() ? nullptr : vwgt.data(),
                                           nullptr, // vsize,
                                           wells ? adjwgt : nullptr,
                                           &nparts,
@@ -322,7 +344,7 @@ metisSerialGraphPartitionGridOnRoot(const CpGrid& cpgrid,
                                      &ncon,
                                      xadj,
                                      adjncy,
-                                     nullptr, // vwgt
+                                     vwgt.empty() ? nullptr : vwgt.data(),
                                      nullptr, // vsize,
                                      wells ? adjwgt : nullptr,
                                      &nparts,

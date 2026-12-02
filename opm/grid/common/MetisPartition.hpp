@@ -120,7 +120,8 @@ metisSerialGraphPartitionGridOnRoot(const CpGrid& grid,
                                     int root,
                                     real_t imbalanceTol,
                                     bool allowDistributedWells,
-                                    const std::map<std::string,std::string>& params);
+                                    const std::map<std::string,std::string>& params,
+                                    const std::vector<float>& cellWeights = {});
 }
 }
 

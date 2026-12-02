@@ -344,6 +344,25 @@ void addRefinedCellWeights(GraphOfGrid<Dune::CpGrid>& gog)
     }
 }
 
+void addCellWeights(GraphOfGrid<Dune::CpGrid>& gog, const std::vector<float>& cellWeights)
+{
+    if (cellWeights.empty() || gog.size() == 0) {
+        return;
+    }
+    if (cellWeights.size() != static_cast<std::size_t>(gog.size())) {
+        OPM_THROW(std::invalid_argument, "addCellWeights: " + std::to_string(cellWeights.size()) +
+                  " cell weights for a graph of " + std::to_string(gog.size()) + " vertices.");
+    }
+    for (const auto& [gID, vertex] : gog) {
+        const float w = cellWeights[gID];
+        if (!(w > 0)) {
+            OPM_THROW(std::invalid_argument, "addCellWeights: the weight of cell " + std::to_string(gID) +
+                      " is not positive.");
+        }
+        gog.setVertexWeight(gID, vertex.weight * w);
+    }
+}
+
 void addPartitionCellGroups(GraphOfGrid<Dune::CpGrid>& gog)
 {
     for (auto& group : partitionCellGroupsWithHalo(gog.getGrid())) {
@@ -686,7 +705,8 @@ zoltanPartitioningWithGraphOfGrid(const Dune::CpGrid& grid,
                                   const double zoltanImbalanceTol,
                                   bool allowDistributedWells,
                                   const std::map<std::string, std::string>& params,
-                                  int level)
+                                  int level,
+                                  const std::vector<float>& cellWeights)
 {
     float ver = 0;
     struct Zoltan_Struct *zz;
@@ -721,6 +741,7 @@ zoltanPartitioningWithGraphOfGrid(const Dune::CpGrid& grid,
     // non-root processes have empty grid and no wells
     GraphOfGrid gog(grid, transmissibilities, edgeWeightMethod, level);
     addRefinedCellWeights(gog);
+    addCellWeights(gog, cellWeights);
     assert(gog.size()==0 || !partitionIsEmpty);
     auto wellConnections = partitionIsEmpty || !wells ? Dune::cpgrid::WellConnections()
                                                       : Dune::cpgrid::WellConnections(*wells, possibleFutureConnections, grid);
@@ -820,7 +841,8 @@ applySerialZoltan (const Dune::CpGrid& grid,
                    const double zoltanImbalanceTol,
                    bool allowDistributedWells,
                    const std::map<std::string, std::string>& params,
-                   int level)
+                   int level,
+                   const std::vector<float>& cellWeights)
 {
     int rc = ZOLTAN_OK;
     ZOLTAN_ID_PTR importGlobalGids, importLocalGids, exportGlobalGids, exportLocalGids;
@@ -854,6 +876,7 @@ applySerialZoltan (const Dune::CpGrid& grid,
     // prepare graph and contract well cells
     GraphOfGrid gog(grid, transmissibilities, edgeWeightMethod, level);
     addRefinedCellWeights(gog);
+    addCellWeights(gog, cellWeights);
     if (!allowDistributedWells){
         // skip cell contraction if wells can be distributed over multiple processes
         addWellConnections(gog, wellConnections);
@@ -910,7 +933,8 @@ zoltanSerialPartitioningWithGraphOfGrid(const Dune::CpGrid& grid,
                                         const double zoltanImbalanceTol,
                                         bool allowDistributedWells,
                                         const std::map<std::string, std::string>& params,
-                                        int level)
+                                        int level,
+                                        const std::vector<float>& cellWeights)
 {
     // root process has the whole grid, other ranks nothing
     bool partitionIsEmpty = cc.rank() != root;
@@ -933,7 +957,8 @@ zoltanSerialPartitioningWithGraphOfGrid(const Dune::CpGrid& grid,
                                                     zoltanImbalanceTol,
                                                     allowDistributedWells,
                                                     params,
-                                                    level);
+                                                    level,
+                                                    cellWeights);
     }
 
     cc.broadcast(&rc, 1, root);
