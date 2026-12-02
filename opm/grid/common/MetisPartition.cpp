@@ -218,8 +218,9 @@ metisSerialGraphPartitionGridOnRoot(const CpGrid& cpgrid,
         //The number of balancing constraints, should be at least 1.
         idx_t ncon = 1;
 
-        // The weights of the vertices: the given cell weights as integers with mean 100,
-        // or all equal (nullptr) if none are given.
+        // The weights of the vertices. With cell weights, two balancing constraints: the
+        // number of cells (each cell 1) and the weights (as integers with mean 100), so that
+        // both are balanced within the imbalance tolerance. Without, all equal (nullptr).
         std::vector<idx_t> vwgt;
         if (!cellWeights.empty()) {
             if (cellWeights.size() != static_cast<std::size_t>(n)) {
@@ -231,9 +232,11 @@ metisSerialGraphPartitionGridOnRoot(const CpGrid& cpgrid,
                 sum += cellWeights[lids[i]];
             }
             const double scale = 100.0 * n / sum;
-            vwgt.resize(n);
+            ncon = 2;
+            vwgt.resize(2 * n);
             for (idx_t i = 0; i < n; ++i) {
-                vwgt[i] = std::max(idx_t{1}, static_cast<idx_t>(std::lround(cellWeights[lids[i]] * scale)));
+                vwgt[2 * i] = 1;
+                vwgt[2 * i + 1] = std::max(idx_t{1}, static_cast<idx_t>(std::lround(cellWeights[lids[i]] * scale)));
             }
         }
 
@@ -259,12 +262,12 @@ metisSerialGraphPartitionGridOnRoot(const CpGrid& cpgrid,
         Dune::cpgrid::setMetisOptions(params, manuallySelectedMethod, options);
 #endif
 
-        // This is an array of size ncon (in our case, of size 1) that specifies the allowed load imbalance tolerance for each constraint.
+        // This is an array of size ncon (1, or 2 with cell weights) that specifies the allowed load imbalance tolerance for each constraint.
         // For the ith partition and jth constraint the allowed weight is the ubvec[j]*tpwgts[i*ncon+j] fraction
         // of the jth’s constraint total weight. The load imbalances must be greater than 1.0.
         // A NULL value can be passed indicating that the load imbalance tolerance for each constraint should
         // be 1.001 (for ncon=1) or 1.01 (for ncon>1).
-        real_t ubvec = imbalanceTol;
+        std::vector<real_t> ubvec(ncon, imbalanceTol);
 
         //////// Now, we define all variables that *do depend* on whether there are wells or not
 
@@ -334,7 +337,7 @@ metisSerialGraphPartitionGridOnRoot(const CpGrid& cpgrid,
                                           wells ? adjwgt : nullptr,
                                           &nparts,
                                           nullptr, // tpwgts,
-                                          &ubvec,
+                                          ubvec.data(),
                                           options,
                                           &objval,
                                           gpart);
@@ -349,7 +352,7 @@ metisSerialGraphPartitionGridOnRoot(const CpGrid& cpgrid,
                                      wells ? adjwgt : nullptr,
                                      &nparts,
                                      nullptr, // tpwgts,
-                                     &ubvec,
+                                     ubvec.data(),
                                      options,
                                      &objval,
                                      gpart);
